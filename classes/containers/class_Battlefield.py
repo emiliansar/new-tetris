@@ -1,21 +1,14 @@
 import pygame as pg
-
-# from classes.units.base.class_Figure import Figure
-from classes.units.custom.class_YandexIcon import YandexIcon
-from classes.units.custom.class_Delete import Delete
 from classes.units.base.class_UnitFigure import UnitFigure
-
 from units.units import icons, colors
 
 class Battlefield:
-    def __init__(
-        self,
-        screen,
-    ):
+    def __init__(self, screen, level=1, audio_manager=None):
         self.scr = screen
         self.width = screen.get_width()
         self.height = screen.get_height()
         self.is_game_over = False
+        self.level = level
 
         self.cell_size = 128
         self.cols = 8
@@ -40,26 +33,17 @@ class Battlefield:
             ['0', '0', '0', '0', '0', '0', '0', '0',]
         ]
 
-        # self.yandex_icon = YandexIcon(
-        #     self.scr,
-        #     self.cell_size,
-        #     fail_speed=60
-        # )
+        self.audio_manager = audio_manager
 
-        # self.delete = Delete(
-        #     self.scr,
-        #     self.cell_size,
-        #     self.grid,
-        #     fail_speed=60
-        # )
         self.unit_figure = UnitFigure(
             self.scr,
             self.grid,
             self.cell_size,
             self.field_x,
-            self.field_y
+            self.field_y,
+            self.level,
+            audio_manager
         )
-
 
     def handle_event(self, event):
         self.unit_figure.handle_event(event)
@@ -80,7 +64,9 @@ class Battlefield:
                 self.grid,
                 self.cell_size,
                 self.field_x,
-                self.field_y
+                self.field_y,
+                self.level,
+                self.audio_manager  # Передаём audio_manager
             )
 
             if self.unit_figure.is_game_over:
@@ -90,34 +76,19 @@ class Battlefield:
         self.scr.fill((0, 0, 0))
         self._draw_walls()
         self._draw_grid()
-
         self.unit_figure.draw()
 
     def _draw_walls(self):
-        color = (255, 255, 255)  # белый цвет стенок
+        color = (255, 255, 255)
         w = self.border_width
         x = self.field_x
         y = self.field_y
         fw = self.field_width
         fh = self.field_height
 
-        pg.draw.rect(
-            self.scr,
-            color,
-            (x - w, y, w, fh)
-        )
-
-        pg.draw.rect(
-            self.scr,
-            color,
-            (x + fw, y, w, fh)
-        )
-
-        pg.draw.rect(
-            self.scr,
-            color,
-            (x - w, y + fh, fw + w * 2, w)
-        )
+        pg.draw.rect(self.scr, color, (x - w, y, w, fh))
+        pg.draw.rect(self.scr, color, (x + fw, y, w, fh))
+        pg.draw.rect(self.scr, color, (x - w, y + fh, fw + w * 2, w))
 
     def _draw_grid(self):
         for row_index, row in enumerate(self.grid):
@@ -137,20 +108,15 @@ class Battlefield:
                     image = pg.transform.smoothscale(image, (self.cell_size, self.cell_size))
 
                     overlay = pg.Surface((self.cell_size, self.cell_size), pg.SRCALPHA)
-
                     base_color = colors[unit_type]
 
                     if cell.get('healed'):
-                        # Залеченные - ярко-зелёная подсветка
                         overlay.fill((0, 255, 0, 100))
                     elif cell.get('infected'):
-                        # Заражённые - фиолетовая подсветка
                         overlay.fill((128, 0, 128, 100))
                     elif cell.get('damaged'):
-                        # Повреждённые - тёмно-красная подсветка
                         overlay.fill((100, 0, 0, 100))
                     elif cell.get('blocked'):
-                        # Заблокированные - серая подсветка
                         overlay.fill((100, 100, 100, 100))
                     else:
                         overlay.fill(base_color)
@@ -185,3 +151,9 @@ class Battlefield:
 
     def reset_cleared_count(self):
         self.unit_figure.reset_cleared_count()
+
+    def get_bad_destroyed(self):
+        return self.unit_figure.get_bad_destroyed()
+
+    def reset_bad_destroyed(self):
+        self.unit_figure.reset_bad_destroyed()

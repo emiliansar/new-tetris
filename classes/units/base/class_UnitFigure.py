@@ -10,17 +10,21 @@ from random import choice, uniform, choices
 from units.units import icons, figures, colors, type_weights, abilities
 
 class UnitFigure:
-    def __init__(self, screen, grid, cell_size, field_x, field_y):
+    def __init__(self, screen, grid, cell_size, field_x, field_y, level=1, audio_manager=None):
         self.scr = screen
         self.cell_size = cell_size
         self.field_x = field_x
         self.field_y = field_y
-        self.grid = grid  # Сначала присваиваем grid
+        self.grid = grid
+        self.level = level  # Сначала устанавливаем level!
+        
         self.generate_unit()
+        
         self.grid_row = 0
         self.grid_col = (len(self.grid[0]) - len(self.unit[0])) // 2
 
         self.cleared_cells = 0
+        self.bad_destroyed = 0  # Счётчик уничтоженных вирусов
         self.frame_counter = 0
         self.fail_speed = 30
         self.is_baked = False
@@ -30,28 +34,45 @@ class UnitFigure:
             'right': False,
             'bottom': False,
         }
+        self.audio_manager = audio_manager
 
         if self.can_place_unit(self.unit, self.grid_row, self.grid_col):
             self.place_in_grid()
         else:
             self.is_game_over = True
 
-        # self.image = scale_by(load('images/Yandex.svg').convert_alpha(), 0.5)
-        # self.generator()
-
     def generate_unit(self):
-        type_weights = self.calculate_type_weights()
-
-        self.unit_type = choices(
-            population=list(type_weights.keys()),
-            weights=list(type_weights.values()),
-            k=1
-        )[0]
-
-        self.icon_name = choice(list(icons[self.unit_type].keys()))
+        # Простые фигуры (уровень 1)
+        simple_figures = ['one_cell']
+        # Все фигуры (уровень 2)
+        all_figures = list(figures.keys())
+        
+        if self.level == 1:
+            self.unit = figures[choice(simple_figures)]
+        else:
+            self.unit = figures[choice(all_figures)]
+        
+        # Простые иконки (уровень 1): delete, brick, yandex, wot, wow
+        simple_icons = ['delete', 'brick', 'yandex', 'wot', 'wow']
+        # Все иконки (уровень 2)
+        all_icons_good = list(icons['good'].keys())
+        all_icons_bad = list(icons['bad'].keys())
+        all_icons_neutral = list(icons['neutral'].keys())
+        
+        if self.level == 1:
+            all_icons = simple_icons
+        else:
+            all_icons = all_icons_good + all_icons_bad + all_icons_neutral
+        
+        self.icon_name = choice(all_icons)
+        
+        # Определяем тип по иконке
+        for utype, icons_dict in icons.items():
+            if self.icon_name in icons_dict:
+                self.unit_type = utype
+                break
+        
         self.icon_path = f'images/{icons[self.unit_type][self.icon_name]}'
-
-        self.unit = figures[choice(list(figures.keys()))]
         self.color = colors[self.unit_type]
 
         self.image = load(self.icon_path).convert_alpha()
@@ -67,7 +88,6 @@ class UnitFigure:
             self.max_hp = 5
 
     def calculate_type_weights(self):
-        """Вычисляет веса типов юнитов в зависимости от заполненности поля"""
         good_count = 0
         bad_count = 0
 
@@ -82,25 +102,23 @@ class UnitFigure:
         total = good_count + bad_count
 
         if total == 0:
-            return {'good': 40, 'bad': 50, 'neutral': 10}
+            # На старте даём преимущество good
+            return {'good': 60, 'bad': 30, 'neutral': 10}
 
         good_ratio = good_count / total
 
         # Если больше good - повышаем шанс bad, и наоборот
         if good_ratio > 0.5:
-            # Больше good на поле - повышаем шанс bad
-            multiplier = 0.5 + good_ratio
             return {
-                'good': int(40 * (2 - multiplier)),
-                'bad': int(50 * multiplier),
+                'good': 35,
+                'bad': 55,
                 'neutral': 10
             }
         else:
-            # Больше bad на поле - повышаем шанс good
-            multiplier = 0.5 + (1 - good_ratio)
+            # Больше bad на поле - повышаем шанс good (сильнее)
             return {
-                'good': int(40 * multiplier),
-                'bad': int(50 * (2 - multiplier)),
+                'good': 60,
+                'bad': 30,
                 'neutral': 10
             }
 
@@ -203,19 +221,23 @@ class UnitFigure:
 
     def apply_ability(self, target_cell, row, col):
         if target_cell.get('unit_type') == 'neutral':
+            # Кирпич с чем-то
+            if self.audio_manager:
+                self.audio_manager.play_sound('brick_vs_somebody')
             return
 
         if self.unit_type == 'good' and target_cell.get('unit_type') == 'good':
+            # Хороший с хорошим
+            if self.audio_manager:
+                self.audio_manager.play_sound('good_vs_good')
             return
 
-        # Проверяем, что target - это запечённая плохая клетка
         is_baked_bad = (
             isinstance(target_cell, dict) and
             target_cell.get('unit_type') == 'bad' and
             target_cell.get('state') == 'baked'
         )
 
-        # Проверяем, что target - это запечённая хорошая клетка
         is_baked_good = (
             isinstance(target_cell, dict) and
             target_cell.get('unit_type') == 'good' and
@@ -224,13 +246,19 @@ class UnitFigure:
 
         # === ХОРОШИЙ ЮНИТ влияет на ПЛОХОЙ ===
         if self.unit_type == 'good' and is_baked_bad:
+            # Хороший vs плохой
+            if self.audio_manager:
+                self.audio_manager.play_sound('good_vs_bad')
+            
             if self.effect == 'destroy':
                 self.grid[row][col] = '0'
+                self.bad_destroyed += 1
                 self.destroy_self()
 
             elif self.effect == 'heal':
                 self.heal_neighbors(row, col)
                 self.remove_contact_cells()
+                self.bad_destroyed += 1
                 self.destroy_self()
 
             elif self.effect == 'armor':
@@ -238,20 +266,26 @@ class UnitFigure:
                     virus_id = target_cell.get('virus_id')
                     if virus_id:
                         self.remove_virus(virus_id)
+                        self.bad_destroyed += 1
                         self.hp -= 1
                         if self.hp <= 0:
                             self.destroy_self()
 
         # === ПЛОХОЙ ЮНИТ влияет на ХОРОШИЙ ===
         elif self.unit_type == 'bad' and is_baked_good:
-            # Удаляем хорошую клетку
+            # Плохой vs хороший = хороший vs плохой
+            if self.audio_manager:
+                self.audio_manager.play_sound('good_vs_bad')
+            
             self.grid[row][col] = '0'
-            # Удаляем себя (плохой юнит)
             self.destroy_self()
+        
+        # === ПЛОХОЙ с ПЛОХИМ ===
+        elif self.unit_type == 'bad' and target_cell.get('unit_type') == 'bad':
+            if self.audio_manager:
+                self.audio_manager.play_sound('bad_vs_bad')
 
     def heal_neighbors(self, center_row, center_col):
-        print(f"heal_neighbors called at {center_row}, {center_col}")
-        # Лечит все соседние клетки в радиусе 1
         for dr in [-1, 0, 1]:
             for dc in [-1, 0, 1]:
                 if dr == 0 and dc == 0:
@@ -262,11 +296,9 @@ class UnitFigure:
 
                 if 0 <= neighbor_row < len(self.grid) and 0 <= neighbor_col < len(self.grid[0]):
                     neighbor_cell = self.grid[neighbor_row][neighbor_col]
-                    print(f"  checking neighbor {neighbor_row}, {neighbor_col}: {neighbor_cell}")
 
                     if isinstance(neighbor_cell, dict):
                         neighbor_cell['healed'] = True
-                        print(f"    healed!")
 
     def place_in_grid(self):
         for unit_row, row in enumerate(self.unit):
@@ -417,7 +449,6 @@ class UnitFigure:
         self.place_in_grid()
 
     def destroy_self(self):
-        # При удалении bad клеток увеличиваем счётчик
         for r in range(len(self.grid)):
             for c in range(len(self.grid[0])):
                 cell = self.grid[r][c]
@@ -437,15 +468,12 @@ class UnitFigure:
                     self.cleared_cells += 1
 
     def remove_contact_cells(self):
-        """Удаляет клетки good-юнита, соприкоснувшиеся с плохими"""
-        # Найти все клетки good-юнита в grid
         for unit_row, row in enumerate(self.unit):
             for unit_col, cell in enumerate(row):
                 if cell == 'X':
                     grid_row = self.grid_row + unit_row
                     grid_col = self.grid_col + unit_col
 
-                    # Проверить соседей внизу
                     if grid_row + 1 < len(self.grid):
                         below = self.grid[grid_row + 1][grid_col]
                         if isinstance(below, dict) and below.get('unit_type') == 'bad':
@@ -456,6 +484,12 @@ class UnitFigure:
 
     def reset_cleared_count(self):
         self.cleared_cells = 0
+
+    def get_bad_destroyed(self):
+        return self.bad_destroyed
+
+    def reset_bad_destroyed(self):
+        self.bad_destroyed = 0
 
     def bake(self):
         import time
